@@ -1,0 +1,1091 @@
+--[[
+    VORTEX HUB v10.25 – FINAL (NO WALKSPEED / JUMPPOWER FEATURES)
+    • All movement‑related sliders removed – your walk is completely normal
+    • Aimbot, Triggerbot, ESP, Chams, X‑Ray, FullBright, Aspect Ratio, NoClip, Fly
+    • World (Time, Fog), custom keybinds, warning suppressor, anti‑detection
+]]
+
+-- ================ ANTI‑DETECTION LAYER ================
+local function rndStr()
+    local s = ""
+    for _ = 1, 6 do s = s .. string.char(math.random(65, 90)) end
+    return s
+end
+
+local junk = (function()
+    local a = 0
+    for i = 1, 200 do a = a + math.sin(i) end
+    return a
+end)()
+
+-- ================ WARNING SUPPRESSOR ================
+local blockedStrings = {
+    "GetServerChannelRemote not available",
+    "Something unexpectedly tried to set the parent of DBClient to NULL",
+    "Something unexpectedly tried to set the parent of RevolverClient to NULL",
+    "Something unexpectedly tried to set the parent of TSGClient to NULL",
+    "argument #1 expects a string, but table was passed",
+    "Stack Begin",
+    "Stack End",
+    "ReplicatedFirst.LoadChunks",
+    "Failed to load sound rbxassetid://"
+}
+
+local function isMsgBlocked(msg)
+    if type(msg) ~= "string" then return false end
+    for _, str in ipairs(blockedStrings) do
+        if string.find(msg, str, 1, true) then return true end
+    end
+    return false
+end
+
+if not _G.__originalPrint then
+    _G.__originalPrint = print
+    print = function(...)
+        local args = table.pack(...)
+        local allBlocked = true
+        for i = 1, args.n do
+            if not isMsgBlocked(tostring(args[i])) then allBlocked = false; break end
+        end
+        if not allBlocked then _G.__originalPrint(...) end
+    end
+end
+
+if not _G.__originalWarn then
+    _G.__originalWarn = warn
+    warn = function(...)
+        local args = table.pack(...)
+        local allBlocked = true
+        for i = 1, args.n do
+            if not isMsgBlocked(tostring(args[i])) then allBlocked = false; break end
+        end
+        if not allBlocked then _G.__originalWarn(...) end
+    end
+end
+
+if not _G.__originalError then
+    _G.__originalError = error
+    error = function(msg, level)
+        if type(msg) == "string" and isMsgBlocked(msg) then return end
+        _G.__originalError(msg, level or 0)
+    end
+end
+
+-- ================ MAIN SCRIPT ================
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Workspace = game:GetService("Workspace")
+local Lighting = game:GetService("Lighting")
+local GuiService = game:GetService("GuiService")
+local LocalPlayer = Players.LocalPlayer
+local Camera = Workspace.CurrentCamera
+local Mouse = LocalPlayer:GetMouse()
+
+local coreGuiName = string.char(67,111,114,101,71,117,105)
+local CoreGui = game:GetService(coreGuiName)
+
+-- ================ UNIVERSAL KEY HANDLING ================
+local function isKeyDown(aimKey)
+    if aimKey.Type == "Mouse" then
+        return UIS:IsMouseButtonPressed(aimKey.MouseButton)
+    else
+        return UIS:IsKeyDown(aimKey.Key)
+    end
+end
+
+local function getKeyFromInput(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        return {Type = "Mouse", MouseButton = Enum.UserInputType.MouseButton1}
+    elseif input.UserInputType == Enum.UserInputType.MouseButton2 then
+        return {Type = "Mouse", MouseButton = Enum.UserInputType.MouseButton2}
+    elseif input.UserInputType == Enum.UserInputType.MouseButton3 then
+        return {Type = "Mouse", MouseButton = Enum.UserInputType.MouseButton3}
+    elseif input.KeyCode ~= Enum.KeyCode.Unknown then
+        return {Type = "Key", Key = input.KeyCode}
+    else
+        return nil
+    end
+end
+
+local function getKeyName(aimKey)
+    if aimKey.Type == "Mouse" then
+        if aimKey.MouseButton == Enum.UserInputType.MouseButton1 then return "Left Mouse"
+        elseif aimKey.MouseButton == Enum.UserInputType.MouseButton2 then return "Right Mouse"
+        elseif aimKey.MouseButton == Enum.UserInputType.MouseButton3 then return "Middle Mouse"
+        end
+    else
+        return tostring(aimKey.Key)
+    end
+end
+
+-- ================ DRAWING LIBRARY DETECTION ================
+local DrawingLib = nil
+local useDrawingESP = false
+pcall(function()
+    if rawget and rawget(Drawing, "new") then
+        DrawingLib = rawget(Drawing, nil) or Drawing
+    elseif syn and syn.protect_gui then
+        DrawingLib = Drawing or syn.protect_gui or nil
+    end
+end)
+
+if DrawingLib and type(DrawingLib.new) == "function" then
+    local testOK = pcall(function()
+        local t = DrawingLib.new("Text")
+        t.Visible = false
+        t:Remove()
+    end)
+    if testOK then useDrawingESP = true end
+end
+
+-- ================ SETTINGS ================
+local Settings = {
+    Aimbot = {
+        Enabled = false,
+        Smoothness = 0.08,
+        FOV = 120,
+        DrawFOV = true,
+        TeamCheck = true,
+        VisCheck = true,
+        AimKey = {Type = "Key", Key = Enum.KeyCode.E}
+    },
+    Visuals = {
+        Enabled = false,
+        Boxes = true,
+        Tracers = true,
+        Names = true,
+        HealthBar = true,
+        Distance = false
+    },
+    Player = {
+        NoClip = false,
+        Fly = false,
+        FlySpeed = 50
+    },
+    World = {
+        FullBright = false,
+        Time = 14,
+        FogEnd = 10000
+    },
+    Triggerbot = {
+        Enabled = false,
+        HoldKey = {Type = "Key", Key = Enum.KeyCode.T},
+        LastShot = 0,
+        Delay = 10
+    },
+    XRay = {
+        Enabled = false,
+        ToggleKey = {Type = "Key", Key = Enum.KeyCode.Z}
+    },
+    AspectRatio = {
+        Enabled = false,
+        XScale = 1.0,
+        YScale = 1.0,
+        WasStretched = false
+    },
+    Chams = {
+        Enabled = false,
+        VisCheck = true
+    }
+}
+
+local originalFOV = Camera.FieldOfView
+
+-- NoClip application helper (called only on toggle)
+local function applyNoClip(state)
+    local char = LocalPlayer.Character
+    if not char then return end
+    for _, part in ipairs(char:GetDescendants()) do
+        if part:IsA("BasePart") then
+            part.CanCollide = not state
+        end
+    end
+end
+
+local function destroyFlyObjects()
+    local char = LocalPlayer.Character
+    if not char then return end
+    local root = char:FindFirstChild("HumanoidRootPart")
+    if root then
+        local bv = root:FindFirstChildOfClass("BodyVelocity")
+        if bv then bv:Destroy() end
+        local bg = root:FindFirstChildOfClass("BodyGyro")
+        if bg then bg:Destroy() end
+    end
+end
+
+-- ================= GUI (random name for stealth) =================
+local MainGui = Instance.new("ScreenGui")
+MainGui.Name = rndStr()
+MainGui.ResetOnSpawn = false
+MainGui.Parent = CoreGui
+
+local MainFrame = Instance.new("Frame")
+MainFrame.Size = UDim2.new(0, 600, 0, 440)
+MainFrame.Position = UDim2.new(0.5, -300, 0.5, -220)
+MainFrame.BackgroundColor3 = Color3.fromRGB(18, 18, 24)
+MainFrame.BorderSizePixel = 0
+MainFrame.Parent = MainGui
+
+-- Title bar
+local TitleBar = Instance.new("Frame")
+TitleBar.Size = UDim2.new(1, 0, 0, 32)
+TitleBar.BackgroundColor3 = Color3.fromRGB(12, 12, 16)
+TitleBar.BorderSizePixel = 0
+TitleBar.Parent = MainFrame
+
+local Title = Instance.new("TextLabel")
+Title.Size = UDim2.new(0, 200, 1, 0)
+Title.Position = UDim2.new(0, 12, 0, 0)
+Title.BackgroundTransparency = 1
+Title.Text = "VORTEX HUB"
+Title.TextColor3 = Color3.fromRGB(0, 170, 255)
+Title.Font = Enum.Font.GothamBold
+Title.TextSize = 15
+Title.TextXAlignment = Enum.TextXAlignment.Left
+Title.Parent = TitleBar
+
+local CloseBtn = Instance.new("TextButton")
+CloseBtn.Size = UDim2.new(0, 28, 0, 28)
+CloseBtn.Position = UDim2.new(1, -32, 0, 2)
+CloseBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+CloseBtn.BorderSizePixel = 0
+CloseBtn.Text = "×"
+CloseBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+CloseBtn.Font = Enum.Font.GothamBold
+CloseBtn.TextSize = 18
+CloseBtn.Parent = TitleBar
+CloseBtn.MouseButton1Click:Connect(function()
+    MainGui.Enabled = not MainGui.Enabled
+end)
+
+-- Dragging
+local dragging, dragStart, startPos
+TitleBar.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then
+        dragging = true
+        dragStart = input.Position
+        startPos = MainFrame.Position
+        input.Changed:Connect(function()
+            if input.UserInputState == Enum.UserInputState.End then dragging = false end
+        end)
+    end
+end)
+TitleBar.InputChanged:Connect(function(input)
+    if dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - dragStart
+        MainFrame.Position = UDim2.new(startPos.X.Scale, startPos.X.Offset + delta.X, startPos.Y.Scale, startPos.Y.Offset + delta.Y)
+    end
+end)
+
+-- Sidebar
+local Sidebar = Instance.new("Frame")
+Sidebar.Size = UDim2.new(0, 130, 1, -32)
+Sidebar.Position = UDim2.new(0, 0, 0, 32)
+Sidebar.BackgroundColor3 = Color3.fromRGB(16, 16, 20)
+Sidebar.BorderSizePixel = 0
+Sidebar.Parent = MainFrame
+
+local SidebarList = Instance.new("UIListLayout")
+SidebarList.Parent = Sidebar
+SidebarList.SortOrder = Enum.SortOrder.LayoutOrder
+SidebarList.Padding = UDim.new(0, 4)
+
+-- Content area
+local ContentArea = Instance.new("Frame")
+ContentArea.Size = UDim2.new(1, -130, 1, -32)
+ContentArea.Position = UDim2.new(0, 130, 0, 32)
+ContentArea.BackgroundTransparency = 1
+ContentArea.ClipsDescendants = true
+ContentArea.Parent = MainFrame
+
+local Tabs = {"Aim", "ESP", "Visuals", "Player", "World", "Misc"}
+local TabButtons = {}
+local TabContent = {}
+local SelectedTab = nil
+
+local function switchTab(tabName)
+    if SelectedTab == tabName then return end
+    for _, frame in pairs(TabContent) do
+        frame.Visible = false
+    end
+    for _, btn in pairs(TabButtons) do
+        btn.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+    end
+    TabContent[tabName].Visible = true
+    TabButtons[tabName].BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+    SelectedTab = tabName
+end
+
+for _, tabName in ipairs(Tabs) do
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(1, -16, 0, 36)
+    btn.BackgroundColor3 = Color3.fromRGB(22, 22, 28)
+    btn.BorderSizePixel = 0
+    btn.Text = "  " .. tabName
+    btn.TextColor3 = Color3.fromRGB(220, 220, 220)
+    btn.Font = Enum.Font.Gotham
+    btn.TextSize = 13
+    btn.TextXAlignment = Enum.TextXAlignment.Left
+    btn.AutoButtonColor = false
+    btn.Parent = Sidebar
+    TabButtons[tabName] = btn
+
+    local scroll = Instance.new("ScrollingFrame")
+    scroll.Size = UDim2.new(1, -20, 1, -20)
+    scroll.Position = UDim2.new(0, 10, 0, 10)
+    scroll.BackgroundTransparency = 1
+    scroll.BorderSizePixel = 0
+    scroll.ScrollBarThickness = 3
+    scroll.ScrollBarImageColor3 = Color3.fromRGB(100, 100, 100)
+    scroll.ClipsDescendants = true
+    scroll.Visible = false
+    scroll.Parent = ContentArea
+    TabContent[tabName] = scroll
+
+    btn.MouseButton1Click:Connect(function()
+        switchTab(tabName)
+    end)
+end
+
+switchTab("Aim")
+
+-- ================= ELEMENT FACTORY =================
+local function createSectionLabel(parent, y, text)
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, 0, 0, 22)
+    label.Position = UDim2.new(0, 0, 0, y)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(0, 170, 255)
+    label.Font = Enum.Font.GothamBold
+    label.TextSize = 13
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = parent
+    return y + 26
+end
+
+local function createToggle(parent, y, text, default, callback)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(1, 0, 0, 28)
+    container.Position = UDim2.new(0, 0, 0, y)
+    container.BackgroundTransparency = 1
+    container.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, 170, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text
+    label.TextColor3 = Color3.fromRGB(220, 220, 220)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = container
+
+    local state = default
+    local btn = Instance.new("TextButton")
+    btn.Size = UDim2.new(0, 32, 0, 20)
+    btn.Position = UDim2.new(1, -42, 0.5, -10)
+    btn.BackgroundColor3 = state and Color3.fromRGB(0, 170, 255) or Color3.fromRGB(60, 60, 65)
+    btn.BorderSizePixel = 0
+    btn.Text = ""
+    btn.AutoButtonColor = false
+    btn.Parent = container
+    Instance.new("UICorner", btn).CornerRadius = UDim.new(0, 10)
+
+    local function update()
+        btn.BackgroundColor3 = state and Color3.fromRGB(0, 170, 255) or Color3.fromRGB(60, 60, 65)
+    end
+
+    btn.MouseButton1Click:Connect(function()
+        state = not state
+        update()
+        if callback then callback(state) end
+    end)
+
+    return y + 32, {Set = function(val) state = val; update() end}
+end
+
+local function createSlider(parent, y, text, min, max, default, suffix, callback)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(1, 0, 0, 48)
+    container.Position = UDim2.new(0, 0, 0, y)
+    container.BackgroundTransparency = 1
+    container.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(1, -20, 0, 18)
+    label.BackgroundTransparency = 1
+    label.Text = text .. ": " .. default .. (suffix or "")
+    label.TextColor3 = Color3.fromRGB(200, 200, 200)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 11
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = container
+
+    local sliderFrame = Instance.new("Frame")
+    sliderFrame.Size = UDim2.new(1, -20, 0, 6)
+    sliderFrame.Position = UDim2.new(0, 5, 0, 24)
+    sliderFrame.BackgroundColor3 = Color3.fromRGB(45, 45, 50)
+    sliderFrame.BorderSizePixel = 0
+    sliderFrame.Parent = container
+    Instance.new("UICorner", sliderFrame).CornerRadius = UDim.new(0, 3)
+
+    local fill = Instance.new("Frame")
+    fill.Size = UDim2.new((default - min)/(max - min), 0, 1, 0)
+    fill.BackgroundColor3 = Color3.fromRGB(0, 170, 255)
+    fill.BorderSizePixel = 0
+    fill.Parent = sliderFrame
+    Instance.new("UICorner", fill).CornerRadius = UDim.new(0, 3)
+
+    local value = default
+    local function update(percent)
+        value = min + (max - min) * percent
+        fill.Size = UDim2.new(percent, 0, 1, 0)
+        label.Text = text .. ": " .. math.floor(value * 100 + 0.5)/100 .. (suffix or "")
+        if callback then callback(value) end
+    end
+
+    local function onInput(input)
+        local relX = math.clamp((input.Position.X - sliderFrame.AbsolutePosition.X) / sliderFrame.AbsoluteSize.X, 0, 1)
+        update(relX)
+    end
+
+    sliderFrame.InputBegan:Connect(function(input)
+        if input.UserInputType == Enum.UserInputType.MouseButton1 then
+            onInput(input)
+            local conn
+            conn = UIS.InputChanged:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseMovement then
+                    onInput(inp)
+                end
+            end)
+            UIS.InputEnded:Connect(function(inp)
+                if inp.UserInputType == Enum.UserInputType.MouseButton1 then
+                    conn:Disconnect()
+                end
+            end)
+        end
+    end)
+
+    return y + 52
+end
+
+local function createKeybindButton(parent, y, text, aimKey, callback)
+    local container = Instance.new("Frame")
+    container.Size = UDim2.new(1, 0, 0, 28)
+    container.Position = UDim2.new(0, 0, 0, y)
+    container.BackgroundTransparency = 1
+    container.Parent = parent
+
+    local label = Instance.new("TextLabel")
+    label.Size = UDim2.new(0, 170, 1, 0)
+    label.BackgroundTransparency = 1
+    label.Text = text .. ": " .. getKeyName(aimKey)
+    label.TextColor3 = Color3.fromRGB(220, 220, 220)
+    label.Font = Enum.Font.Gotham
+    label.TextSize = 12
+    label.TextXAlignment = Enum.TextXAlignment.Left
+    label.Parent = container
+
+    local changeBtn = Instance.new("TextButton")
+    changeBtn.Size = UDim2.new(0, 80, 0, 20)
+    changeBtn.Position = UDim2.new(1, -90, 0.5, -10)
+    changeBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+    changeBtn.Text = "Change"
+    changeBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+    changeBtn.Font = Enum.Font.Gotham
+    changeBtn.TextSize = 11
+    changeBtn.Parent = container
+    Instance.new("UICorner", changeBtn).CornerRadius = UDim.new(0, 4)
+
+    local listening = false
+    local inputConn
+
+    changeBtn.MouseButton1Click:Connect(function()
+        listening = true
+        label.Text = text .. ": Press a key..."
+        if inputConn then inputConn:Disconnect() end
+        inputConn = UIS.InputBegan:Connect(function(input, gameProcessed)
+            if listening and not gameProcessed then
+                local newKey = getKeyFromInput(input)
+                if newKey then
+                    listening = false
+                    label.Text = text .. ": " .. getKeyName(newKey)
+                    callback(newKey)
+                    inputConn:Disconnect()
+                    inputConn = nil
+                end
+            end
+        end)
+    end)
+
+    container.Destroying:Connect(function()
+        if inputConn then inputConn:Disconnect() end
+    end)
+
+    return y + 32
+end
+
+-- ================= POPULATE TABS =================
+-- AIM TAB
+local aimTab = TabContent["Aim"]
+local ay = 0
+ay = createSectionLabel(aimTab, ay, "AIMBOT")
+ay = createToggle(aimTab, ay, "Enabled", false, function(v) Settings.Aimbot.Enabled = v end)
+ay = createToggle(aimTab, ay, "Draw FOV Circle", true, function(v) Settings.Aimbot.DrawFOV = v end)
+ay = createToggle(aimTab, ay, "Team Check", true, function(v) Settings.Aimbot.TeamCheck = v end)
+ay = createToggle(aimTab, ay, "Visibility Check", true, function(v) Settings.Aimbot.VisCheck = v end)
+ay = createKeybindButton(aimTab, ay, "Aim Key", Settings.Aimbot.AimKey, function(k) Settings.Aimbot.AimKey = k end)
+ay = createSlider(aimTab, ay, "Smoothness", 0.01, 1, 0.08, "", function(v) Settings.Aimbot.Smoothness = v end)
+ay = createSlider(aimTab, ay, "FOV Radius", 30, 300, 120, "px", function(v) Settings.Aimbot.FOV = v end)
+
+ay = createSectionLabel(aimTab, ay + 4, "TRIGGERBOT")
+ay = createToggle(aimTab, ay, "Triggerbot", false, function(v) Settings.Triggerbot.Enabled = v end)
+ay = createKeybindButton(aimTab, ay, "Hold Key", Settings.Triggerbot.HoldKey, function(k) Settings.Triggerbot.HoldKey = k end)
+
+local delayContainer = Instance.new("Frame")
+delayContainer.Size = UDim2.new(1, 0, 0, 28)
+delayContainer.Position = UDim2.new(0, 0, 0, ay)
+delayContainer.BackgroundTransparency = 1
+delayContainer.Parent = aimTab
+
+local delayLabel = Instance.new("TextLabel")
+delayLabel.Size = UDim2.new(0, 120, 1, 0)
+delayLabel.BackgroundTransparency = 1
+delayLabel.Text = "Delay: " .. tostring(Settings.Triggerbot.Delay) .. " ms"
+delayLabel.TextColor3 = Color3.fromRGB(220, 220, 220)
+delayLabel.Font = Enum.Font.Gotham
+delayLabel.TextSize = 12
+delayLabel.TextXAlignment = Enum.TextXAlignment.Left
+delayLabel.Parent = delayContainer
+
+local minusBtn = Instance.new("TextButton")
+minusBtn.Size = UDim2.new(0, 24, 0, 20)
+minusBtn.Position = UDim2.new(1, -120, 0.5, -10)
+minusBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+minusBtn.Text = "-"
+minusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+minusBtn.Font = Enum.Font.GothamBold
+minusBtn.TextSize = 16
+minusBtn.Parent = delayContainer
+Instance.new("UICorner", minusBtn).CornerRadius = UDim.new(0, 4)
+
+local plusBtn = Instance.new("TextButton")
+plusBtn.Size = UDim2.new(0, 24, 0, 20)
+plusBtn.Position = UDim2.new(1, -90, 0.5, -10)
+plusBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+plusBtn.Text = "+"
+plusBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+plusBtn.Font = Enum.Font.GothamBold
+plusBtn.TextSize = 16
+plusBtn.Parent = delayContainer
+Instance.new("UICorner", plusBtn).CornerRadius = UDim.new(0, 4)
+
+local function updateDelay(value)
+    Settings.Triggerbot.Delay = math.clamp(value, 10, 500)
+    delayLabel.Text = "Delay: " .. tostring(Settings.Triggerbot.Delay) .. " ms"
+end
+
+minusBtn.MouseButton1Click:Connect(function()
+    updateDelay(Settings.Triggerbot.Delay - 10)
+end)
+
+plusBtn.MouseButton1Click:Connect(function()
+    updateDelay(Settings.Triggerbot.Delay + 10)
+end)
+
+ay = ay + 32
+aimTab.CanvasSize = UDim2.new(1, 0, 0, ay + 10)
+
+-- ESP TAB
+local esp = TabContent["ESP"]
+local ey = 0
+ey = createSectionLabel(esp, ey, "ESP")
+ey = createToggle(esp, ey, "Enabled", false, function(v) Settings.Visuals.Enabled = v end)
+ey = createToggle(esp, ey, "Boxes", true, function(v) Settings.Visuals.Boxes = v end)
+ey = createToggle(esp, ey, "Tracers", true, function(v) Settings.Visuals.Tracers = v end)
+ey = createToggle(esp, ey, "Names", true, function(v) Settings.Visuals.Names = v end)
+ey = createToggle(esp, ey, "Distance", false, function(v) Settings.Visuals.Distance = v end)
+ey = createToggle(esp, ey, "Health Bar", true, function(v) Settings.Visuals.HealthBar = v end)
+
+ey = createSectionLabel(esp, ey + 4, "CHAMS")
+ey = createToggle(esp, ey, "Chams", false, function(v) Settings.Chams.Enabled = v end)
+ey = createToggle(esp, ey, "Visibility Check", true, function(v) Settings.Chams.VisCheck = v end)
+
+esp.CanvasSize = UDim2.new(1, 0, 0, ey + 10)
+
+-- VISUALS TAB
+local visuals = TabContent["Visuals"]
+local vy = 0
+vy = createSectionLabel(visuals, vy, "VISUALS")
+vy, _ = createToggle(visuals, vy, "FullBright", false, function(v) Settings.World.FullBright = v end)
+local xrayToggleWidget
+vy, xrayToggleWidget = createToggle(visuals, vy, "X-Ray", false, function(v) Settings.XRay.Enabled = v end)
+vy = createKeybindButton(visuals, vy, "Toggle Key", Settings.XRay.ToggleKey, function(k) Settings.XRay.ToggleKey = k end)
+
+vy = createSectionLabel(visuals, vy + 4, "ASPECT RATIO (FOV STRETCH)")
+vy, _ = createToggle(visuals, vy, "Enable Stretch", false, function(v)
+    Settings.AspectRatio.Enabled = v
+    if v then
+        Settings.AspectRatio.WasStretched = true
+    else
+        if Settings.AspectRatio.WasStretched then
+            Camera.FieldOfView = originalFOV
+            Settings.AspectRatio.WasStretched = false
+        end
+    end
+end)
+vy = createSlider(visuals, vy, "X Scale", 0.5, 2.0, 1.0, "x", function(v) Settings.AspectRatio.XScale = v end)
+vy = createSlider(visuals, vy, "Y Scale", 0.5, 2.0, 1.0, "x", function(v) Settings.AspectRatio.YScale = v end)
+
+visuals.CanvasSize = UDim2.new(1, 0, 0, vy + 10)
+
+-- PLAYER TAB (NoClip + Fly only)
+local plr = TabContent["Player"]
+local py = 0
+py = createSectionLabel(plr, py, "MOVEMENT")
+py = createToggle(plr, py, "NoClip", false, function(v)
+    Settings.Player.NoClip = v
+    applyNoClip(v)
+end)
+py = createToggle(plr, py, "Fly", false, function(v)
+    Settings.Player.Fly = v
+    if v then else destroyFlyObjects() end
+end)
+py = createSlider(plr, py, "Fly Speed", 10, 200, 50, "", function(v) Settings.Player.FlySpeed = v end)
+plr.CanvasSize = UDim2.new(1, 0, 0, py + 10)
+
+-- WORLD TAB
+local wld = TabContent["World"]
+local wy = 0
+wy = createSectionLabel(wld, wy, "ENVIRONMENT")
+wy = createSlider(wld, wy, "Time (0-24)", 0, 24, 14, "h", function(v) Settings.World.Time = v end)
+wy = createSlider(wld, wy, "Fog Distance", 100, 100000, 10000, " studs", function(v) Settings.World.FogEnd = v end)
+wld.CanvasSize = UDim2.new(1, 0, 0, wy + 10)
+
+-- MISC TAB
+local misc = TabContent["Misc"]
+local my = 0
+my = createSectionLabel(misc, my, "KEYBINDS")
+local keybindText = Instance.new("TextLabel")
+keybindText.Size = UDim2.new(1, 0, 0, 22)
+keybindText.Position = UDim2.new(0, 0, 0, my)
+keybindText.BackgroundTransparency = 1
+keybindText.Text = "UI Toggle Key: INSERT"
+keybindText.TextColor3 = Color3.fromRGB(200, 200, 200)
+keybindText.Font = Enum.Font.Gotham
+keybindText.TextSize = 12
+keybindText.TextXAlignment = Enum.TextXAlignment.Left
+keybindText.Parent = misc
+my = my + 24
+
+local changeKeyBtn = Instance.new("TextButton")
+changeKeyBtn.Size = UDim2.new(0, 90, 0, 22)
+changeKeyBtn.Position = UDim2.new(0, 0, 0, my)
+changeKeyBtn.BackgroundColor3 = Color3.fromRGB(40, 40, 45)
+changeKeyBtn.Text = "Change Key"
+changeKeyBtn.TextColor3 = Color3.fromRGB(255, 255, 255)
+changeKeyBtn.Font = Enum.Font.Gotham
+changeKeyBtn.TextSize = 11
+changeKeyBtn.Parent = misc
+Instance.new("UICorner", changeKeyBtn).CornerRadius = UDim.new(0, 4)
+my = my + 26
+
+local UIKey = Enum.KeyCode.Insert
+local listening = false
+local keyInputConn
+
+changeKeyBtn.MouseButton1Click:Connect(function()
+    listening = true
+    changeKeyBtn.Text = "Press a key..."
+    if keyInputConn then keyInputConn:Disconnect() end
+    keyInputConn = UIS.InputBegan:Connect(function(input, gameProcessed)
+        if listening and not gameProcessed then
+            local newKey = getKeyFromInput(input)
+            if newKey and newKey.Type == "Key" then
+                UIKey = newKey.Key
+                keybindText.Text = "UI Toggle Key: " .. tostring(UIKey)
+                listening = false
+                changeKeyBtn.Text = "Change Key"
+                keyInputConn:Disconnect()
+                keyInputConn = nil
+            end
+        end
+    end)
+end)
+
+UIS.InputBegan:Connect(function(input, gameProcessed)
+    if input.KeyCode == UIKey and not gameProcessed then
+        MainGui.Enabled = not MainGui.Enabled
+    end
+end)
+
+misc.CanvasSize = UDim2.new(1, 0, 0, my + 10)
+
+-- ================= ESP & FOV =================
+local updateESP
+local updateFOV
+
+if useDrawingESP then
+    local ESPDrawings = {}
+    local function removeDrawing(obj)
+        if obj and obj.Remove then obj:Remove() end
+    end
+    local function clearESP(player)
+        local holder = ESPDrawings[player]
+        if holder then
+            removeDrawing(holder.Box)
+            removeDrawing(holder.Tracer)
+            removeDrawing(holder.Name)
+            removeDrawing(holder.Distance)
+            removeDrawing(holder.HealthBack)
+            removeDrawing(holder.HealthFill)
+            ESPDrawings[player] = nil
+        end
+    end
+
+    function updateESP()
+        for player, _ in pairs(ESPDrawings) do
+            if not player.Parent or not Players:FindFirstChild(player.Name) then
+                clearESP(player)
+            end
+        end
+        if not Settings.Visuals.Enabled then
+            for player, _ in pairs(ESPDrawings) do clearESP(player) end
+            return
+        end
+        for _, player in ipairs(Players:GetPlayers()) do
+            if player == LocalPlayer then continue end
+            local char = player.Character
+            if not char then clearESP(player); continue end
+            local head = char:FindFirstChild("Head")
+            local hum = char:FindFirstChildOfClass("Humanoid")
+            local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
+            if not head or not hum or hum.Health <= 0 or not root then clearESP(player); continue end
+            local holder = ESPDrawings[player]
+            if not holder then holder = {}; ESPDrawings[player] = holder end
+
+            if Settings.Visuals.Boxes then
+                if not holder.Box then
+                    holder.Box = DrawingLib.new("Square")
+                    holder.Box.Thickness = 1; holder.Box.Filled = false
+                    holder.Box.Color = Color3.fromRGB(255,255,255); holder.Box.Transparency = 1
+                end
+                local top = head.Position + Vector3.new(0,1.5,0)
+                local bottom = root.Position - Vector3.new(0,3,0)
+                local topScreen, visTop = Camera:WorldToViewportPoint(top)
+                local bottomScreen, visBot = Camera:WorldToViewportPoint(bottom)
+                if visTop and visBot then
+                    local h = math.abs(topScreen.Y - bottomScreen.Y)
+                    local w = h/2
+                    holder.Box.Size = Vector2.new(w,h)
+                    holder.Box.Position = Vector2.new(topScreen.X - w/2, topScreen.Y)
+                    holder.Box.Visible = true
+                else holder.Box.Visible = false end
+            else if holder.Box then removeDrawing(holder.Box); holder.Box = nil end end
+
+            if Settings.Visuals.Tracers then
+                if not holder.Tracer then
+                    holder.Tracer = DrawingLib.new("Line")
+                    holder.Tracer.Color = Color3.fromRGB(255,255,255); holder.Tracer.Thickness = 1; holder.Tracer.Transparency = 1
+                end
+                local screenPos, onScreen = Camera:WorldToViewportPoint(root.Position)
+                if onScreen then
+                    holder.Tracer.From = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y)
+                    holder.Tracer.To = Vector2.new(screenPos.X, screenPos.Y)
+                    holder.Tracer.Visible = true
+                else holder.Tracer.Visible = false end
+            else if holder.Tracer then removeDrawing(holder.Tracer); holder.Tracer = nil end end
+
+            if Settings.Visuals.Names then
+                if not holder.Name then
+                    holder.Name = DrawingLib.new("Text")
+                    holder.Name.Size = 13; holder.Name.Color = Color3.fromRGB(255,255,255)
+                    holder.Name.Outline = true; holder.Name.Center = true
+                end
+                local headScreen, vis = Camera:WorldToViewportPoint(head.Position + Vector3.new(0,0.8,0))
+                if vis then
+                    holder.Name.Text = player.Name
+                    holder.Name.Position = Vector2.new(headScreen.X, headScreen.Y)
+                    holder.Name.Visible = true
+                else holder.Name.Visible = false end
+            else if holder.Name then removeDrawing(holder.Name); holder.Name = nil end end
+
+            if Settings.Visuals.Distance then
+                if not holder.Distance then
+                    holder.Distance = DrawingLib.new("Text")
+                    holder.Distance.Size = 13; holder.Distance.Color = Color3.fromRGB(255,255,255)
+                    holder.Distance.Outline = true; holder.Distance.Center = true
+                end
+                local headScreen, vis = Camera:WorldToViewportPoint(head.Position + Vector3.new(0,0.8,0))
+                if vis then
+                    local distVal = math.floor((head.Position - Camera.CFrame.Position).Magnitude)
+                    holder.Distance.Text = tostring(distVal).."m"
+                    holder.Distance.Position = Vector2.new(headScreen.X, headScreen.Y + 16)
+                    holder.Distance.Visible = true
+                else holder.Distance.Visible = false end
+            else if holder.Distance then removeDrawing(holder.Distance); holder.Distance = nil end end
+
+            if Settings.Visuals.HealthBar then
+                if not holder.HealthBack then
+                    holder.HealthBack = DrawingLib.new("Square")
+                    holder.HealthBack.Filled = true; holder.HealthBack.Color = Color3.fromRGB(30,30,30); holder.HealthBack.Transparency = 0.7
+                end
+                if not holder.HealthFill then
+                    holder.HealthFill = DrawingLib.new("Square")
+                    holder.HealthFill.Filled = true; holder.HealthFill.Color = Color3.fromRGB(0,200,0); holder.HealthFill.Transparency = 0.7
+                end
+                local headScreen, vis = Camera:WorldToViewportPoint(head.Position + Vector3.new(0,2.2,0))
+                if vis then
+                    local barWidth = 30; local barHeight = 3
+                    local hp = hum.Health / hum.MaxHealth
+                    holder.HealthBack.Size = Vector2.new(barWidth, barHeight)
+                    holder.HealthBack.Position = Vector2.new(headScreen.X - barWidth/2, headScreen.Y - barHeight/2)
+                    holder.HealthBack.Visible = true
+                    holder.HealthFill.Size = Vector2.new(barWidth * hp, barHeight)
+                    holder.HealthFill.Position = Vector2.new(headScreen.X - barWidth/2, headScreen.Y - barHeight/2)
+                    holder.HealthFill.Color = Color3.fromHSV(hp * 0.33, 1, 1)
+                    holder.HealthFill.Visible = true
+                else holder.HealthBack.Visible = false; holder.HealthFill.Visible = false end
+            else if holder.HealthBack then removeDrawing(holder.HealthBack); holder.HealthBack = nil end; if holder.HealthFill then removeDrawing(holder.HealthFill); holder.HealthFill = nil end end
+        end
+    end
+
+    local fovCircle = DrawingLib.new("Circle")
+    fovCircle.Radius = Settings.Aimbot.FOV; fovCircle.Color = Color3.fromRGB(0,170,255)
+    fovCircle.Thickness = 1; fovCircle.Filled = false; fovCircle.Transparency = 1
+    function updateFOV()
+        if Settings.Aimbot.Enabled and Settings.Aimbot.DrawFOV then
+            local inset = GuiService:GetGuiInset()
+            fovCircle.Radius = Settings.Aimbot.FOV
+            fovCircle.Position = Vector2.new(Mouse.X + inset.X, Mouse.Y + inset.Y)
+            fovCircle.Visible = true
+        else fovCircle.Visible = false end
+    end
+else
+    local ESPGui = Instance.new("ScreenGui"); ESPGui.Name = rndStr(); ESPGui.ResetOnSpawn = false; ESPGui.Parent = CoreGui
+    local ESPHolders = {}
+    local function clearESP(player)
+        local holder = ESPHolders[player]
+        if holder then for _, obj in pairs(holder) do if obj then obj:Destroy() end end; ESPHolders[player] = nil end
+    end
+    function updateESP()
+        if not Settings.Visuals.Enabled then for player, _ in pairs(ESPHolders) do clearESP(player) end return end
+    end
+    local FOVGui = Instance.new("ScreenGui"); FOVGui.Name = rndStr(); FOVGui.ResetOnSpawn = false; FOVGui.Parent = CoreGui
+    local FOVFrame = Instance.new("Frame"); FOVFrame.BackgroundTransparency = 1; FOVFrame.BorderSizePixel = 1
+    FOVFrame.BorderColor3 = Color3.fromRGB(0,170,255); FOVFrame.Visible = false; FOVFrame.Parent = FOVGui
+    Instance.new("UICorner", FOVFrame).CornerRadius = UDim.new(1,0)
+    function updateFOV()
+        if Settings.Aimbot.Enabled and Settings.Aimbot.DrawFOV then
+            local inset = GuiService:GetGuiInset()
+            FOVFrame.Size = UDim2.new(0, Settings.Aimbot.FOV*2, 0, Settings.Aimbot.FOV*2)
+            FOVFrame.Position = UDim2.new(0, Mouse.X - Settings.Aimbot.FOV + inset.X, 0, Mouse.Y - Settings.Aimbot.FOV + inset.Y)
+            FOVFrame.Visible = true
+        else FOVFrame.Visible = false end
+    end
+end
+
+-- ================= CHAMS SYSTEM =================
+local chamsHolders = {}
+local function updateChams()
+    for player, hl in pairs(chamsHolders) do
+        if not player.Parent or not Players:FindFirstChild(player.Name) then
+            hl:Destroy(); chamsHolders[player] = nil
+        end
+    end
+    if not Settings.Chams.Enabled then
+        for player, hl in pairs(chamsHolders) do hl:Destroy(); chamsHolders[player] = nil end
+        return
+    end
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        local char = player.Character
+        if not char then
+            if chamsHolders[player] then chamsHolders[player]:Destroy(); chamsHolders[player] = nil end
+            continue
+        end
+        local head = char:FindFirstChild("Head")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        local root = char:FindFirstChild("HumanoidRootPart") or char:FindFirstChild("Torso")
+        if not head or not hum or hum.Health <= 0 or not root then
+            if chamsHolders[player] then chamsHolders[player]:Destroy(); chamsHolders[player] = nil end
+            continue
+        end
+        local shouldHighlight = true
+        if Settings.Chams.VisCheck then
+            local ray = Ray.new(Camera.CFrame.Position, (head.Position - Camera.CFrame.Position).Unit * 1000)
+            local hit = Workspace:FindPartOnRayWithIgnoreList(ray, {LocalPlayer.Character})
+            if hit and hit:IsDescendantOf(char) then shouldHighlight = false end
+        end
+        if shouldHighlight then
+            if not chamsHolders[player] then
+                local hl = Instance.new("Highlight")
+                hl.Name = "Chams"
+                hl.FillColor = player.TeamColor.Color or Color3.fromRGB(255, 0, 0)
+                hl.OutlineColor = Color3.fromRGB(255, 255, 255)
+                hl.FillTransparency = 0.5; hl.OutlineTransparency = 0
+                hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+                hl.Parent = char
+                chamsHolders[player] = hl
+            end
+        else
+            if chamsHolders[player] then chamsHolders[player]:Destroy(); chamsHolders[player] = nil end
+        end
+    end
+end
+
+-- ================= ASPECT RATIO =================
+local function updateAspectRatio()
+    if Settings.AspectRatio.Enabled then
+        local stretchX = Settings.AspectRatio.XScale or 1
+        local stretchY = Settings.AspectRatio.YScale or 1
+        local newFOV = originalFOV * (stretchY / stretchX)
+        Camera.FieldOfView = math.clamp(newFOV, 1, 120)
+    end
+end
+
+-- ================= TRIGGERBOT =================
+local function updateTriggerbot()
+    if not Settings.Triggerbot.Enabled then return end
+    if not isKeyDown(Settings.Triggerbot.HoldKey) then return end
+    local now = tick()
+    if now - Settings.Triggerbot.LastShot < Settings.Triggerbot.Delay / 1000 then return end
+    local ray = Ray.new(Camera.CFrame.Position, (Mouse.Hit.p - Camera.CFrame.Position).Unit * 1000)
+    local hit = Workspace:FindPartOnRayWithIgnoreList(ray, {LocalPlayer.Character})
+    if hit then
+        local char = hit:FindFirstAncestorOfClass("Model")
+        if char and Players:GetPlayerFromCharacter(char) then
+            mouse1click(); Settings.Triggerbot.LastShot = now
+        end
+    end
+end
+
+-- ================= X-RAY =================
+local function applyXRay()
+    if Settings.XRay.Enabled then
+        for _, v in ipairs(Workspace:GetDescendants()) do
+            if v:IsA("BasePart") and not v:IsDescendantOf(LocalPlayer.Character) then
+                v.LocalTransparencyModifier = 0.7
+            end
+        end
+    else
+        for _, v in ipairs(Workspace:GetDescendants()) do
+            if v:IsA("BasePart") then v.LocalTransparencyModifier = 0 end
+        end
+    end
+end
+
+local xrayToggled = false
+UIS.InputBegan:Connect(function(input, gameProcessed)
+    if input.KeyCode == Settings.XRay.ToggleKey.Key and not gameProcessed then
+        xrayToggled = not xrayToggled
+        Settings.XRay.Enabled = xrayToggled
+        if xrayToggleWidget then xrayToggleWidget.Set(xrayToggled) end
+        applyXRay()
+    end
+end)
+
+-- ================= AIMBOT (CAMERA ONLY) =================
+local function updateAimbot()
+    if not Settings.Aimbot.Enabled then return end
+    if not isKeyDown(Settings.Aimbot.AimKey) then return end
+    local closest, minDist = nil, math.huge
+    for _, player in ipairs(Players:GetPlayers()) do
+        if player == LocalPlayer then continue end
+        if Settings.Aimbot.TeamCheck and player.Team == LocalPlayer.Team then continue end
+        local char = player.Character
+        if not char then continue end
+        local head = char:FindFirstChild("Head")
+        local hum = char:FindFirstChildOfClass("Humanoid")
+        if not head or not hum or hum.Health <= 0 then continue end
+        local screenPos, onScreen = Camera:WorldToViewportPoint(head.Position)
+        if not onScreen then continue end
+        local mousePos = Vector2.new(Mouse.X, Mouse.Y)
+        local distFromCenter = (Vector2.new(screenPos.X, screenPos.Y) - mousePos).Magnitude
+        if distFromCenter > Settings.Aimbot.FOV then continue end
+        if Settings.Aimbot.VisCheck then
+            local ray = Ray.new(Camera.CFrame.Position, (head.Position - Camera.CFrame.Position).Unit * 1000)
+            local hit = Workspace:FindPartOnRayWithIgnoreList(ray, {LocalPlayer.Character})
+            if hit and not hit:IsDescendantOf(char) then continue end
+        end
+        local dist = (head.Position - Camera.CFrame.Position).Magnitude
+        if dist < minDist then minDist = dist; closest = {Head = head} end
+    end
+    if closest then
+        local targetPos = closest.Head.Position
+        local camPos = Camera.CFrame.Position
+        local dir = (targetPos - camPos).Unit
+        Camera.CFrame = Camera.CFrame:Lerp(CFrame.new(camPos, camPos + dir), Settings.Aimbot.Smoothness)
+    end
+end
+
+-- ================= PLAYER (NO SPEED/JUMP INTERFERENCE) =================
+local function updatePlayer()
+    local char = LocalPlayer.Character
+    if not char then return end
+
+    -- NoClip is toggle‑based; nothing to do here
+    -- Fly system
+    if Settings.Player.Fly then
+        local root = char:FindFirstChild("HumanoidRootPart")
+        if root then
+            local success, err = pcall(function()
+                local bv = root:FindFirstChildOfClass("BodyVelocity") or Instance.new("BodyVelocity")
+                bv.MaxForce = Vector3.new(400000,400000,400000); bv.Parent = root
+                local bg = root:FindFirstChildOfClass("BodyGyro") or Instance.new("BodyGyro")
+                bg.MaxTorque = Vector3.new(400000,400000,400000)
+                bg.CFrame = CFrame.new(root.Position, root.Position + Camera.CFrame.LookVector)
+                bg.Parent = root
+                local move = Vector3.new()
+                if UIS:IsKeyDown(Enum.KeyCode.W) then move += Camera.CFrame.LookVector end
+                if UIS:IsKeyDown(Enum.KeyCode.S) then move -= Camera.CFrame.LookVector end
+                if UIS:IsKeyDown(Enum.KeyCode.A) then move -= Camera.CFrame.RightVector end
+                if UIS:IsKeyDown(Enum.KeyCode.D) then move += Camera.CFrame.RightVector end
+                if UIS:IsKeyDown(Enum.KeyCode.Space) then move += Vector3.new(0,1,0) end
+                if UIS:IsKeyDown(Enum.KeyCode.LeftControl) then move -= Vector3.new(0,1,0) end
+                bv.Velocity = (move.Magnitude > 0) and move.Unit * Settings.Player.FlySpeed or Vector3.new()
+            end)
+            if not success then
+                Settings.Player.Fly = false
+                destroyFlyObjects()
+            end
+        end
+    end
+end
+
+-- ================= WORLD =================
+local function updateWorld()
+    if Settings.World.FullBright then
+        Lighting.Ambient = Color3.fromRGB(255,255,255); Lighting.Brightness = 2
+        Lighting.GlobalShadows = false; Lighting.OutdoorAmbient = Color3.fromRGB(255,255,255)
+        Lighting.FogEnd = 1000000; Lighting.FogStart = 0
+    else
+        Lighting.Ambient = Color3.fromRGB(0,0,0); Lighting.Brightness = 1
+        Lighting.GlobalShadows = true; Lighting.OutdoorAmbient = Color3.fromRGB(127,127,127)
+    end
+    Lighting.ClockTime = Settings.World.Time
+    Lighting.FogStart = 0; Lighting.FogEnd = Settings.World.FogEnd
+end
+
+-- Main loop
+RunService.RenderStepped:Connect(function()
+    updateAimbot()
+    updateTriggerbot()
+    updateESP()
+    updateChams()
+    updateFOV()
+    updateAspectRatio()
+    updatePlayer()
+    updateWorld()
+end)
+
+-- Dummy junk
+local function dummy()
+    local t = {}
+    for i = 1, 50 do t[i] = math.random() end
+    return t
+end
+dummy()
